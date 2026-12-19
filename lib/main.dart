@@ -525,7 +525,23 @@ Future<void> restore(BuildContext c) async {
 // ======================= INTERFACE =======================
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await S.load();
+  ErrorWidget.builder = (d) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Material(
+          color: Colors.white,
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 48, 12, 12),
+              child: Text('Erreur : ${d.exception}\n\n${d.stack}', style: const TextStyle(fontSize: 11, color: Colors.red)))));
+  try {
+    await S.load();
+  } catch (e, st) {
+    runApp(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 48, 12, 12),
+                child: Text('Erreur au démarrage : $e\n\n$st', style: const TextStyle(fontSize: 11, color: Colors.red))))));
+    return;
+  }
   runApp(const App());
 }
 
