@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -173,7 +173,7 @@ Future<void> shareFile(String name, List<int> bytes, String mime) async {
   final d = await getTemporaryDirectory();
   final f = File('${d.path}/$name');
   await f.writeAsBytes(bytes);
-  await Share.shareXFiles([XFile(f.path, mimeType: mime)]);
+  await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: mime)]));
 }
 
 String esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -505,10 +505,10 @@ Future<void> userForm(BuildContext c) async {
 Future<void> backup() => shareFile('mutuelle-sauvegarde-${today()}.json', utf8.encode(jsonEncode(S.db)), 'application/json');
 
 Future<void> restore(BuildContext c) async {
-  final r = await FilePicker.platform.pickFiles(withData: true);
-  if (r == null || r.files.first.bytes == null) return;
+  final r = await openFile();
+  if (r == null) return;
   try {
-    final d = jsonDecode(utf8.decode(r.files.first.bytes!));
+    final d = jsonDecode(utf8.decode(await r.readAsBytes()));
     if (d is! Map || d['a'] is! List || (d['a'] as List).isEmpty) throw 0;
     if (!c.mounted) return;
     if (await askYes(c, 'Remplacer toutes les données actuelles ?')) {
