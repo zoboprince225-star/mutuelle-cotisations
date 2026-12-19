@@ -54,8 +54,8 @@ class Store extends ChangeNotifier {
   }
 
   Map<String, dynamic> get a {
-    final l = db['a'] as List;
-    return l.firstWhere((x) => x['id'] == db['cur'], orElse: () => l[0]) as Map<String, dynamic>;
+        final l = (db['a'] as List).cast<Map<String, dynamic>>();
+    return l.firstWhere((x) => x['id'] == db['cur'], orElse: () => l[0]);
   }
 
   List<Map<String, dynamic>> L(String k) => (a[k] as List).cast<Map<String, dynamic>>();
