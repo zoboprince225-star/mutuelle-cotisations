@@ -559,20 +559,40 @@ Future<void> userForm(BuildContext c) async {
 Future<void> backup() => shareFile('mutuelle-sauvegarde-${today()}.json', utf8.encode(jsonEncode(S.db)), 'application/json');
 
 Future<void> restore(BuildContext c) async {
-  final r = await openFile();
-  if (r == null) return;
+  var txt = '';
   try {
-    final d = jsonDecode(utf8.decode(await r.readAsBytes()));
-    if (d is! Map || d['a'] is! List || (d['a'] as List).isEmpty) throw 0;
-    if (!c.mounted) return;
-    if (await askYes(c, 'Remplacer toutes les données actuelles ?')) {
-      S.db = Map<String, dynamic>.from(d);
-      S.mig();
-      await S.save();
-      toast('Données restaurées.');
-    }
-  } catch (_) {
-    toast('Fichier de sauvegarde invalide.');
+    final r = await openFile();
+    if (r == null) return;
+    txt = utf8.decode(await r.readAsBytes(), allowMalformed: true);
+  } catch (e) {
+    toast('Lecture du fichier impossible : $e');
+    return;
+  }
+  dynamic d;
+  try {
+    txt = txt.replaceAll('\uFEFF', '').trim();
+    final i = txt.indexOf('{'), j = txt.lastIndexOf('}');
+    d = jsonDecode(i >= 0 && j > i ? txt.substring(i, j + 1) : txt);
+  } catch (e) {
+    toast("Ce fichier n'est pas une sauvegarde (${txt.length} caractères lus).");
+    return;
+  }
+  if (d is Map && d['a'] is! List && d['m'] is List) {
+    d = <String, dynamic>{'cur': d['id'] ?? 'a1', 'a': [d]};
+  }
+  if (d is! Map || d['a'] is! List || (d['a'] as List).isEmpty) {
+    toast('Ce fichier ne contient pas de données de mutuelle.');
+    return;
+  }
+  if (!c.mounted) return;
+  if (!await askYes(c, 'Remplacer toutes les données actuelles ?')) return;
+  try {
+    S.db = Map<String, dynamic>.from(d);
+    S.mig();
+    await S.save();
+    toast('Données restaurées.');
+  } catch (e) {
+    toast('Restauration échouée : $e');
   }
 }
 
