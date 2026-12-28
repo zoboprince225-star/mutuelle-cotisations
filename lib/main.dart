@@ -54,7 +54,7 @@ class Store extends ChangeNotifier {
   }
 
   Map<String, dynamic> get a {
-        final l = (db['a'] as List).cast<Map<String, dynamic>>();
+    final l = (db['a'] as List).cast<Map<String, dynamic>>();
     return l.firstWhere((x) => x['id'] == db['cur'], orElse: () => l[0]);
   }
 
@@ -237,6 +237,60 @@ Future<void> receipt(String id) async {
   await pdfDoc('Reçu de cotisation n° ${id.toUpperCase()}', ['Reçu de', 'Cotisation', 'Pour', 'Date', 'Montant'],
       [[mn(x['m']), cot(x['c'])['label'] as String, mn(cot(x['c'])['m']), fd(x['d']), money(x['amt'])]],
       foot: '${x['note'] ?? ''}\n\nSignature du trésorier : ______________');
+}
+
+const SH = ['Membre', 'Cotisation', 'Versé', 'Reste dû', 'Téléphone'];
+
+({List<List<String>> ok, List<List<String>> late}) statusLists(String? cid) {
+  final ok = <List<String>>[], late = <List<String>>[];
+  final cots = cid == null ? openC() : [cot(cid)];
+  for (final c in cots) {
+    final amt = (c['amt'] ?? 0) as num;
+    for (final m in S.L('m')) {
+      if (m['id'] == c['m']) continue;
+      final paid = sum(S.L('p').where((p) => p['c'] == c['id'] && p['m'] == m['id']));
+      final need = amt > 0 ? expd(c) : 0;
+      final done = amt > 0 ? paid >= need : paid > 0;
+      final reste = amt > 0 && need > paid ? need - paid : 0;
+      final row = <String>[m['name'] as String, c['label'] as String, money(paid), amt > 0 ? money(reste) : '', (m['tel'] ?? '') as String];
+      (done ? ok : late).add(row);
+    }
+  }
+  return (ok: ok, late: late);
+}
+
+Future<void> statusExport(BuildContext c, [String? cid]) async {
+  final r = await form(c, 'Extraire la liste', [
+    F('l', 'Liste', t: 'sel', init: 'late', o: [
+      ['late', 'Membres à relancer'],
+      ['ok', 'Membres ayant cotisé'],
+      ['all', 'Les deux (avec statut)']
+    ]),
+    F('f', 'Format', t: 'sel', init: 'pdf', o: [
+      ['pdf', 'PDF'],
+      ['xls', 'Excel']
+    ]),
+  ], ok: 'Extraire');
+  if (r == null) return;
+  final s = statusLists(cid);
+  final all = r['l'] == 'all';
+  final List<List<String>> rows = r['l'] == 'late'
+      ? s.late
+      : r['l'] == 'ok'
+          ? s.ok
+          : [for (final x in s.late) [...x, 'À relancer'], for (final x in s.ok) [...x, 'A cotisé']];
+  if (rows.isEmpty) {
+    toast('Aucun membre dans cette liste.');
+    return;
+  }
+  final head = all ? [...SH, 'Statut'] : SH;
+  final what = r['l'] == 'late' ? 'Membres a relancer' : r['l'] == 'ok' ? 'Membres ayant cotise' : 'Etat des cotisations';
+  final title = cid == null ? '$what (cotisations en cours)' : '$what - ${cot(cid)['label']}';
+  if (r['f'] == 'xls') {
+    await xls(title, head, rows);
+  } else {
+    await pdfDoc(title, head, rows, foot: '${rows.length} membre(s)');
+  }
 }
 
 Future<void> launch_(String url) async {
@@ -505,20 +559,40 @@ Future<void> userForm(BuildContext c) async {
 Future<void> backup() => shareFile('mutuelle-sauvegarde-${today()}.json', utf8.encode(jsonEncode(S.db)), 'application/json');
 
 Future<void> restore(BuildContext c) async {
-  final r = await openFile();
-  if (r == null) return;
+  var txt = '';
   try {
-    final d = jsonDecode(utf8.decode(await r.readAsBytes()));
-    if (d is! Map || d['a'] is! List || (d['a'] as List).isEmpty) throw 0;
-    if (!c.mounted) return;
-    if (await askYes(c, 'Remplacer toutes les données actuelles ?')) {
-      S.db = Map<String, dynamic>.from(d);
-      S.mig();
-      await S.save();
-      toast('Données restaurées.');
-    }
-  } catch (_) {
-    toast('Fichier de sauvegarde invalide.');
+    final r = await openFile();
+    if (r == null) return;
+    txt = utf8.decode(await r.readAsBytes(), allowMalformed: true);
+  } catch (e) {
+    toast('Lecture du fichier impossible : $e');
+    return;
+  }
+  dynamic d;
+  try {
+    txt = txt.replaceAll('\uFEFF', '').trim();
+    final i = txt.indexOf('{'), j = txt.lastIndexOf('}');
+    d = jsonDecode(i >= 0 && j > i ? txt.substring(i, j + 1) : txt);
+  } catch (e) {
+    toast("Ce fichier n'est pas une sauvegarde (${txt.length} caractères lus).");
+    return;
+  }
+  if (d is Map && d['a'] is! List && d['m'] is List) {
+    d = <String, dynamic>{'cur': d['id'] ?? 'a1', 'a': [d]};
+  }
+  if (d is! Map || d['a'] is! List || (d['a'] as List).isEmpty) {
+    toast('Ce fichier ne contient pas de données de mutuelle.');
+    return;
+  }
+  if (!c.mounted) return;
+  if (!await askYes(c, 'Remplacer toutes les données actuelles ?')) return;
+  try {
+    S.db = Map<String, dynamic>.from(d);
+    S.mig();
+    await S.save();
+    toast('Données restaurées.');
+  } catch (e) {
+    toast('Restauration échouée : $e');
   }
 }
 
@@ -762,6 +836,7 @@ class CotPage extends StatelessWidget {
                 FilledButton.tonal(onPressed: () => payForm(c, id), child: const Text('+ Versement')),
                 FilledButton.tonal(onPressed: () => prestForm(c, id), child: const Text('Prester')),
                 FilledButton.tonal(onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => RelPage(cid: id))), child: const Text('Relancer')),
+                FilledButton.tonal(onPressed: () => statusExport(c, id), child: const Text('Extraire les listes')),
                 FilledButton.tonal(onPressed: () => act('Cotisation clôturée ou rouverte', () => x['done'] = x['done'] != true), child: Text(x['done'] == true ? 'Rouvrir' : 'Clôturer')),
                 FilledButton.tonal(
                     onPressed: () async {
@@ -971,6 +1046,7 @@ class _RepS extends State<RepTab> {
             icon: const Icon(Icons.picture_as_pdf),
             label: const Text('PDF')),
         FilledButton.tonalIcon(onPressed: () => xls('Association', AH, arows()), icon: const Icon(Icons.table_chart), label: const Text('Excel')),
+        FilledButton.tonalIcon(onPressed: () => statusExport(c), icon: const Icon(Icons.fact_check), label: const Text('Listes cotisé / à relancer')),
       ]),
     ];
   }
@@ -1089,7 +1165,7 @@ class RelPage extends StatelessWidget {
   Widget build(BuildContext c) {
     final l = lateList().where((x) => cid == null || x['c']['id'] == cid).toList();
     return Scaffold(
-        appBar: AppBar(title: Text('Relances (${l.length})')),
+        appBar: AppBar(title: Text('Relances (${l.length})'), actions: [IconButton(icon: const Icon(Icons.download), tooltip: 'Extraire les listes', onPressed: () => statusExport(c, cid))]),
         body: l.isEmpty
             ? const Center(child: Text("Personne n'est en retard."))
             : ListView(padding: const EdgeInsets.all(16), children: [
